@@ -72,7 +72,7 @@ if [[ ! -e "$MARKER" && -d /etc/letsencrypt/renewal ]]; then
 fi
 
 # Do not alter existing Nginx services: standalone needs an idle port 80.
-if port80_busy; then
+if [[ ! -e "$MARKER" ]] && port80_busy; then
   ss -lntp '( sport = :80 )' || true
   die 'TCP 80 is already in use. This installer is for fresh VPS only.'
 fi
@@ -132,52 +132,7 @@ fi
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx
-for ((i=1; i<=15; i++)); do
-  if ! port80_busy; then break; fi
-  sleep 1
-done
-if port80_busy; then
-  ss -lntp '( sport = :80 )' || true
-  die 'TCP 80 remains occupied after Nginx reload; fix before automated renewal.'
-fi
-
-log 'Setting up renewal hook and systemd timer...'
-mkdir -p /etc/letsencrypt/renewal-hooks/deploy
-if [[ ! -e "$HOOK" ]]; then
-  cat > "$HOOK" <<'HOOK_EOF'
-#!/bin/sh
-set -e
-/usr/sbin/nginx -t >/dev/null 2>&1
-/bin/systemctl reload nginx
-HOOK_EOF
-  chmod 755 "$HOOK"
-fi
-
-cat > "$SERVICE" <<EOF
-[Unit]
-Description=Root HTTPS - renew IP certificates
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=$CERTBOT renew --quiet
-EOF
-cat > "$TIMER" <<'EOF'
-[Unit]
-Description=Root HTTPS - check renewals four times per day
-
-[Timer]
-OnCalendar=*-*-* 00,06,12,18:00:00
-RandomizedDelaySec=1800
-Persistent=true
-Unit=root-https-renew.service
-
-[Install]
-WantedBy=timers.target
-EOF
-systemctl daemon-reload
-systemctl enable --now root-https-renew.timer
+bash "$(dirname -- "${BASH_SOURCE[0]}")/repair.sh"
 
 # Do not allow a second Certbot scheduler to manage the same directory.
 if systemctl is-enabled --quiet snap.certbot.renew.timer 2>/dev/null; then
@@ -194,6 +149,6 @@ log 'Installation completed.'
 openssl x509 -in "$cert_file" -noout -issuer -dates -ext subjectAltName
 printf '\nCertificate: %s\nPrivate key: %s\n' "$cert_file" "$key_file"
 printf 'Nginx config (create yourself): /etc/nginx/conf.d/site1.conf\n'
-printf 'Test renewal: %s renew --dry-run --run-deploy-hooks\n' "$CERTBOT"
+printf 'Test renewal: sudo bash repair.sh --dry-run\n'
 printf 'Timer: systemctl list-timers --all | grep root-https\n'
 printf 'Keep TCP 80 and your HTTPS application port open in provider firewall.\n'
