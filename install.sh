@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Root HTTPS v1.3
+# Root HTTPS v1.4
 # Ubuntu 22.04/24.04, Debian 12/13; Certbot via isolated Python venv.
 # Never creates or overwrites /etc/nginx/conf.d/site1.conf.
 
@@ -132,7 +132,8 @@ fi
 nginx -t
 systemctl enable --now nginx
 systemctl reload nginx
-bash "$(dirname -- "${BASH_SOURCE[0]}")/repair.sh"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+bash "$SCRIPT_DIR/repair.sh"
 
 # Do not allow a second Certbot scheduler to manage the same directory.
 if systemctl is-enabled --quiet snap.certbot.renew.timer 2>/dev/null; then
@@ -145,10 +146,11 @@ fi
 mkdir -p /opt/root-https
 printf '%s\n' "$PUBLIC_IP" > "$MARKER"
 
-log 'Installation completed.'
+log 'Setup completed; running automatic acceptance checks...'
 openssl x509 -in "$cert_file" -noout -issuer -dates -ext subjectAltName
 printf '\nCertificate: %s\nPrivate key: %s\n' "$cert_file" "$key_file"
 printf 'Nginx config (create yourself): /etc/nginx/conf.d/site1.conf\n'
-printf 'Test renewal: sudo bash repair.sh --dry-run\n'
+printf 'Manual acceptance: sudo bash /opt/root-https/verify.sh\n'
 printf 'Timer: systemctl list-timers --all | grep root-https\n'
 printf 'Keep TCP 80 and your HTTPS application port open in provider firewall.\n'
+bash /opt/root-https/verify.sh
